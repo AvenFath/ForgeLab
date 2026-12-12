@@ -14,6 +14,16 @@
   <link rel="icon" href="https://arleta.site/interactivelink/697/favicon-48x48.png" type="image/x-icon">
   <link rel="apple-touch-icon" href="https://arleta.site/interactivelink/697/icon-192x192.png">
     <title>ForgeLab | Canvas Editor Suite 2026</title>
+  <style id="flPendingStyle">
+    html.fl-pending{background:#0b1020}
+    html.fl-pending body{visibility:hidden}
+    html.fl-pending::after{content:"Loading ForgeLab…";position:fixed;inset:0;display:flex;align-items:center;justify-content:center;color:#fff;font:600 18px system-ui,sans-serif;visibility:visible}
+  </style>
+  <script>
+    document.documentElement.classList.add("fl-pending");
+    window.__flReveal = function(){ document.documentElement.classList.remove("fl-pending"); };
+    setTimeout(window.__flReveal, 15000); // jaring keselamatan: app tak tersekat tersembunyi
+  </script>
   
     <!-- Deskripsi Singkat (SEO & beberapa platform) -->
   <meta name="description" content="Click to explore ForgeLab | Canvas Editor Suite 2026.">
@@ -15328,7 +15338,10 @@ window.clearAllCanvas = function() {
 -->
 <script type="module">
   import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.0.1/firebase-app.js';
-  import { getAuth, signOut, onAuthStateChanged, GoogleAuthProvider, signInWithCredential } from 'https://www.gstatic.com/firebasejs/11.0.1/firebase-auth.js';
+  import {
+    getAuth, signOut, onAuthStateChanged, GoogleAuthProvider,
+    signInWithCredential, signInWithPopup, signInWithEmailAndPassword
+  } from 'https://www.gstatic.com/firebasejs/11.0.1/firebase-auth.js';
   import { getDatabase, ref, get, set } from 'https://www.gstatic.com/firebasejs/11.0.1/firebase-database.js';
 
   const firebaseConfig = {
@@ -15338,87 +15351,128 @@ window.clearAllCanvas = function() {
     projectId: "abu-fath-polygraph"
   };
 
-  // ⚠️ WAJIB: alamat LANDING PAGE (Vercel). Bukan alamat ForgeLab ini sendiri.
-  // (Punca asal berkelip: redirect ke avenfath.github.io/ForgeLab/ = halaman ini sendiri -> loop tanpa henti)
+  // ⚠️ Alamat LANDING PAGE (Vercel) - bukan alamat ForgeLab ini sendiri.
   const LANDING_URL = "https://forgelab8.vercel.app/";
-  const TRIAL_DAYS  = 30;                 // samakan dengan landing page
+  const TRIAL_DAYS  = 30;
   const DAY_MS      = 24 * 60 * 60 * 1000;
 
   const app = initializeApp(firebaseConfig);
   const auth = getAuth(app);
   const database = getDatabase(app);
   const $ = id => document.getElementById(id);
-
-  // ---------- Balik ke landing page (dengan pengawal anti-loop) ----------
-  let redirecting = false;
-  function goToLanding() {
-    if (redirecting) return;
-    redirecting = true;
-    try { localStorage.removeItem('forgeLabUser'); } catch (e) {}
-    const clean = u => u.split('#')[0].split('?')[0];
-    if (clean(location.href) === clean(LANDING_URL)) {
-      console.error("LANDING_URL menunjuk ke halaman ini sendiri. Betulkan LANDING_URL supaya tidak berlaku loop.");
-      return;
-    }
-    // ?login=1 -> landing page tahu sesi tak dijumpai di sini, lalu buka popup login
-    location.replace(LANDING_URL + "?login=1");
-  }
+  const reveal = () => { if (window.__flReveal) window.__flReveal(); };
 
   // ---------- Terima token login daripada landing page (#fl_gid=...) ----------
-  // Sesi Firebase asing bagi setiap domain, jadi landing page hantar token Google melalui #fragment.
+  const handoff = { received: false, error: null };
   async function consumeHandoff() {
     const m = (location.hash || '').match(/[#&]fl_gid=([^&]+)/);
     if (!m) return;
-    try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}   // buang token dari URL
+    handoff.received = true;
+    try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
     try {
-      const idToken = decodeURIComponent(m[1]);
-      await signInWithCredential(auth, GoogleAuthProvider.credential(idToken));
+      await signInWithCredential(auth, GoogleAuthProvider.credential(decodeURIComponent(m[1])));
     } catch (e) {
+      handoff.error = (e && (e.code || e.message)) || 'unknown';
       console.warn("Handoff login gagal:", e);
     }
   }
 
-  // ---------- UI ----------
+  // ---------- Skrin login sandaran (dalam ForgeLab sendiri) ----------
+  function errText(e) {
+    const c = (e && e.code) || '';
+    const map = {
+      'auth/popup-closed-by-user': '',
+      'auth/cancelled-popup-request': '',
+      'auth/popup-blocked': 'Popup was blocked. Allow popups for this site and try again.',
+      'auth/unauthorized-domain': 'This domain is not authorised in Firebase (Authentication → Settings → Authorized domains).',
+      'auth/invalid-credential': 'Incorrect email or password.',
+      'auth/wrong-password': 'Incorrect email or password.',
+      'auth/user-not-found': 'No account found with this email.',
+      'auth/invalid-email': 'Invalid email format.',
+      'auth/network-request-failed': 'Network error. Check your connection.',
+      'auth/too-many-requests': 'Too many attempts. Try again later.'
+    };
+    if (c in map) return map[c];
+    return "Sign-in failed (" + (c || (e && e.message) || 'unknown') + ")";
+  }
+
+  function showLogin() {
+    let el = $('flAuth');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'flAuth';
+      el.style.cssText = 'position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;padding:20px;overflow:auto;background:linear-gradient(135deg,#0f2027,#2a0a4a);color:#fff;font-family:system-ui,Segoe UI,Arial,sans-serif';
+      const inp = 'width:100%;padding:12px;margin-bottom:10px;border-radius:10px;border:1px solid rgba(255,255,255,.2);background:rgba(255,255,255,.1);color:#fff;font-size:15px;box-sizing:border-box';
+      el.innerHTML =
+        '<div style="width:100%;max-width:400px;text-align:center;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.2);border-radius:20px;padding:28px;box-sizing:border-box">' +
+          '<h3 style="margin:0 0 8px;font-size:22px">ForgeLab</h3>' +
+          '<p id="flAuthMsg" style="font-size:14px;opacity:.85;line-height:1.5;margin:0 0 16px"></p>' +
+          '<button id="flGoogle" type="button" style="width:100%;padding:13px;border:0;border-radius:10px;background:#fff;color:#1f1f1f;font-size:15px;font-weight:600;cursor:pointer">Continue with Google</button>' +
+          '<div style="margin:14px 0;font-size:12px;opacity:.6">or use email</div>' +
+          '<input id="flEmail" type="email" placeholder="Email" autocomplete="email" style="' + inp + '">' +
+          '<input id="flPass" type="password" placeholder="Password" autocomplete="current-password" style="' + inp + '">' +
+          '<button id="flEmailBtn" type="button" style="width:100%;padding:13px;border:0;border-radius:10px;background:linear-gradient(90deg,#00f7ff,#c084fc);color:#000;font-size:15px;font-weight:700;cursor:pointer">Sign In</button>' +
+          '<div id="flErr" style="color:#ff8a9b;font-size:13px;min-height:18px;margin-top:12px;word-break:break-word"></div>' +
+          '<details style="margin-top:10px;font-size:11px;opacity:.65;text-align:left"><summary style="cursor:pointer">Details</summary><pre id="flDebug" style="white-space:pre-wrap;word-break:break-all;margin:6px 0 0"></pre></details>' +
+          '<a href="' + LANDING_URL + '" style="display:inline-block;margin-top:14px;font-size:13px;color:#00f7ff">← Back to landing page</a>' +
+        '</div>';
+      document.body.appendChild(el);
+
+      const run = async (btn, fn) => {
+        btn.disabled = true; $('flErr').textContent = '';
+        try { await fn(); } catch (e) { console.error(e); $('flErr').textContent = errText(e); }
+        btn.disabled = false;
+      };
+      $('flGoogle').onclick = e => run(e.currentTarget, async () => {
+        const p = new GoogleAuthProvider(); p.setCustomParameters({ prompt: 'select_account' });
+        await signInWithPopup(auth, p);
+      });
+      const doEmail = () => {
+        const em = $('flEmail').value.trim(), pw = $('flPass').value;
+        if (!em || !pw) { $('flErr').textContent = 'Enter email and password.'; return; }
+        run($('flEmailBtn'), () => signInWithEmailAndPassword(auth, em, pw));
+      };
+      $('flEmailBtn').onclick = doEmail;
+      $('flPass').addEventListener('keydown', e => { if (e.key === 'Enter') doEmail(); });
+    }
+    $('flAuthMsg').textContent = handoff.error
+      ? "Automatic sign-in from the landing page failed. Please sign in below."
+      : (handoff.received
+          ? "Sign-in from the landing page could not be completed. Please sign in below."
+          : "No active session was found on this domain. Please sign in below.");
+    $('flDebug').textContent = JSON.stringify({
+      origin: location.origin,
+      tokenReceivedFromLanding: handoff.received,
+      handoffError: handoff.error
+    }, null, 1);
+    reveal();
+  }
+  function hideLogin() { const el = $('flAuth'); if (el) el.remove(); reveal(); }
+
+  // ---------- UI pengguna ----------
   function updateUserUI(user, data) {
     let name = data && data.name;
-    if (!name) {
-      try { name = (JSON.parse(localStorage.getItem('forgeLabUser') || '{}')).name; } catch (e) {}
-    }
+    if (!name) { try { name = (JSON.parse(localStorage.getItem('forgeLabUser') || '{}')).name; } catch (e) {} }
     name = name || user.displayName || (user.email || 'User').split('@')[0];
-
     const nameEl = $('userName');   if (nameEl)  nameEl.innerText  = name;
     const emailEl = $('userEmail'); if (emailEl) emailEl.innerText = user.email || '';
     const avatarEl = $('userAvatar');
-    if (avatarEl) {
-      avatarEl.src = (data && data.avatar) || user.photoURL ||
-        ("https://ui-avatars.com/api/?name=" + encodeURIComponent(user.email || name));
-    }
+    if (avatarEl) avatarEl.src = (data && data.avatar) || user.photoURL ||
+      ("https://ui-avatars.com/api/?name=" + encodeURIComponent(user.email || name));
     return name;
   }
 
   function showTrialInfo(data) {
     const el = $('trialInfo');
     if (!el || !data) return;
-    if (data.status === 'paid') {
-      el.style.background = "#00c853"; el.style.color = "#000";
-      el.innerHTML = "✅ Akaun premium";
-      return;
-    }
+    if (data.status === 'paid') { el.style.background = "#00c853"; el.style.color = "#000"; el.innerHTML = "✅ Akaun premium"; return; }
     if (!data.trialEnd) return;
-    const daysLeft = Math.ceil((data.trialEnd - Date.now()) / DAY_MS);
-    if (daysLeft <= 0) {
-      el.style.background = "#f44336"; el.style.color = "#fff";
-      el.innerHTML = "❌ Trial tamat! Sila upgrade.";
-    } else if (daysLeft <= 3) {
-      el.style.background = "#ff9800"; el.style.color = "#000";
-      el.innerHTML = `⚠️ Trial baki: ${daysLeft} hari - Sila upgrade!`;
-    } else {
-      el.style.background = "#00f7ff"; el.style.color = "#000";
-      el.innerHTML = `🎨 Trial baki: ${daysLeft} hari`;
-    }
+    const d = Math.ceil((data.trialEnd - Date.now()) / DAY_MS);
+    if (d <= 0)      { el.style.background = "#f44336"; el.style.color = "#fff"; el.innerHTML = "❌ Trial tamat! Sila upgrade."; }
+    else if (d <= 3) { el.style.background = "#ff9800"; el.style.color = "#000"; el.innerHTML = `⚠️ Trial baki: ${d} hari - Sila upgrade!`; }
+    else             { el.style.background = "#00f7ff"; el.style.color = "#000"; el.innerHTML = `🎨 Trial baki: ${d} hari`; }
   }
 
-  // ---------- Bila ada user ----------
   let trialAlertShown = false;
   async function handleUser(user) {
     let data = null, readOk = false;
@@ -15426,9 +15480,7 @@ window.clearAllCanvas = function() {
       const snap = await get(ref(database, 'users/' + user.uid));
       readOk = true;
       if (snap.exists()) data = snap.val();
-    } catch (e) {
-      console.warn("Tak dapat baca rekod pengguna:", e);
-    }
+    } catch (e) { console.warn("Tak dapat baca rekod pengguna:", e); }
 
     if (!data) {
       let localName = null;
@@ -15436,14 +15488,11 @@ window.clearAllCanvas = function() {
       const now = Date.now();
       data = {
         name: localName || user.displayName || (user.email || 'User').split('@')[0],
-        email: user.email,
-        app: "LogoForge",
-        trialStart: now,
-        trialEnd: now + TRIAL_DAYS * DAY_MS,
-        status: "trial",
-        createdAt: new Date().toISOString()
+        email: user.email, app: "LogoForge",
+        trialStart: now, trialEnd: now + TRIAL_DAYS * DAY_MS,
+        status: "trial", createdAt: new Date().toISOString()
       };
-      if (readOk) {                       // tulis hanya jika pasti rekod belum wujud
+      if (readOk) {
         try { await set(ref(database, 'users/' + user.uid), data); }
         catch (e) { console.warn("Tak dapat simpan rekod pengguna:", e); }
       }
@@ -15451,7 +15500,6 @@ window.clearAllCanvas = function() {
 
     const name = updateUserUI(user, data);
     showTrialInfo(data);
-
     try {
       localStorage.setItem('forgeLabUser', JSON.stringify({
         uid: user.uid, name: name, email: user.email, trialEnd: data.trialEnd || null, loggedIn: true
@@ -15467,26 +15515,26 @@ window.clearAllCanvas = function() {
   // ---------- Logout ----------
   window.logout = async function () {
     if (!confirm("Are you sure you want to logout?")) return;
-    redirecting = true;                   // elak listener redirect dua kali
     try { localStorage.removeItem('forgeLabUser'); } catch (e) {}
     try { await signOut(auth); } catch (e) { console.error("Logout error:", e); }
     location.replace(LANDING_URL);
   };
 
   // ---------- Mula ----------
-  // Urutan penting: tunggu Firebase siap baca sesi -> terima token handoff -> BARU putuskan ada user atau tidak.
+  // Tunggu Firebase baca sesi -> terima token handoff -> baru putuskan. TIADA redirect automatik lagi.
   (async () => {
-    try { if (typeof auth.authStateReady === 'function') await auth.authStateReady(); } catch (e) {}
-    await consumeHandoff();
+    try {
+      if (typeof auth.authStateReady === 'function') await auth.authStateReady();
+      await consumeHandoff();
+    } catch (e) { handoff.error = handoff.error || (e && (e.code || e.message)); }
     onAuthStateChanged(auth, user => {
-      if (user) handleUser(user);
-      else goToLanding();
+      if (user) { hideLogin(); handleUser(user); }
+      else showLogin();
     });
   })();
 </script>
 
 <script>
-  // Papar nama sementara (daripada localStorage) sementara Firebase memuat
   window.addEventListener('DOMContentLoaded', function () {
     try {
       const u = JSON.parse(localStorage.getItem('forgeLabUser') || '{}');

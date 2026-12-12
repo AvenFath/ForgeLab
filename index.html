@@ -15363,12 +15363,16 @@ window.clearAllCanvas = function() {
   const reveal = () => { if (window.__flReveal) window.__flReveal(); };
 
   // ---------- Terima token login daripada landing page (#fl_gid=...) ----------
-  const handoff = { received: false, error: null };
+  const handoff = { received: false, error: null, email: null };
   async function consumeHandoff() {
-    const m = (location.hash || '').match(/[#&]fl_gid=([^&]+)/);
+    const h = location.hash || '';
+    const m = h.match(/[#&]fl_gid=([^&]+)/);
+    const em = h.match(/[#&]fl_email=([^&]+)/);
+    if (em) { try { handoff.email = decodeURIComponent(em[1]); } catch (e) {} }
+    if (!m && !em) return;
+    try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
     if (!m) return;
     handoff.received = true;
-    try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
     try {
       await signInWithCredential(auth, GoogleAuthProvider.credential(decodeURIComponent(m[1])));
     } catch (e) {
@@ -15435,7 +15439,10 @@ window.clearAllCanvas = function() {
       $('flEmailBtn').onclick = doEmail;
       $('flPass').addEventListener('keydown', e => { if (e.key === 'Enter') doEmail(); });
     }
-    $('flAuthMsg').textContent = handoff.error
+    if (handoff.email && !$('flEmail').value) $('flEmail').value = handoff.email;
+    $('flAuthMsg').textContent = handoff.email
+      ? "Welcome back! Enter your password to open ForgeLab."
+      : handoff.error
       ? "Automatic sign-in from the landing page failed. Please sign in below."
       : (handoff.received
           ? "Sign-in from the landing page could not be completed. Please sign in below."
@@ -15446,6 +15453,7 @@ window.clearAllCanvas = function() {
       handoffError: handoff.error
     }, null, 1);
     reveal();
+    if (handoff.email) { try { $('flPass').focus(); } catch (e) {} }
   }
   function hideLogin() { const el = $('flAuth'); if (el) el.remove(); reveal(); }
 
@@ -15473,7 +15481,7 @@ window.clearAllCanvas = function() {
     else             { el.style.background = "#00f7ff"; el.style.color = "#000"; el.innerHTML = `🎨 Trial baki: ${d} hari`; }
   }
 
-  let trialAlertShown = false;
+  let leaving = false;
   async function handleUser(user) {
     let data = null, readOk = false;
     try {
@@ -15498,6 +15506,15 @@ window.clearAllCanvas = function() {
       }
     }
 
+    // Trial tamat (dan bukan akaun berbayar): log keluar dan hantar ke landing page
+    if (data.status !== 'paid' && data.trialEnd && Date.now() > data.trialEnd) {
+      leaving = true;
+      try { localStorage.removeItem('forgeLabUser'); } catch (e) {}
+      try { await signOut(auth); } catch (e) {}
+      location.replace(LANDING_URL + "?trial=expired");
+      return;
+    }
+
     const name = updateUserUI(user, data);
     showTrialInfo(data);
     try {
@@ -15506,16 +15523,14 @@ window.clearAllCanvas = function() {
       }));
     } catch (e) {}
 
-    if (data.status !== 'paid' && data.trialEnd && Date.now() > data.trialEnd && !trialAlertShown) {
-      trialAlertShown = true;
-      alert("❌ Trial tamat! Sila upgrade untuk terus menggunakan ForgeLab.");
-    }
+    hideLogin();   // paparkan app hanya selepas trial disahkan sah
   }
 
   // ---------- Logout ----------
   window.logout = async function () {
     if (!confirm("Are you sure you want to logout?")) return;
     try { localStorage.removeItem('forgeLabUser'); } catch (e) {}
+    leaving = true;
     try { await signOut(auth); } catch (e) { console.error("Logout error:", e); }
     location.replace(LANDING_URL);
   };
@@ -15528,8 +15543,8 @@ window.clearAllCanvas = function() {
       await consumeHandoff();
     } catch (e) { handoff.error = handoff.error || (e && (e.code || e.message)); }
     onAuthStateChanged(auth, user => {
-      if (user) { hideLogin(); handleUser(user); }
-      else showLogin();
+      if (user) handleUser(user).catch(e => { console.error(e); hideLogin(); });
+      else if (!leaving) showLogin();
     });
   })();
 </script>

@@ -4697,6 +4697,31 @@ transition: all 0.25s ease;
   object-fit:cover;
   border:2px solid rgba(255,255,255,0.15);
 }
+     /* ===== RING UNTUK BUTANG IMPORT (tanpa glow) ===== */
+.bottom-tools .import-btn {
+  border: 2px solid transparent !important;
+  border-radius: 8px !important;
+  background:
+    linear-gradient(180deg, #07131f, #0d2236) padding-box,
+    linear-gradient(135deg, #1f5bff, #00e5ff, #b9fbff, #00c2ff, #1f5bff) border-box !important;
+  color: #c9fbff !important;
+  padding: 5px 16px !important;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+}
+
+.bottom-tools .import-btn i,
+.bottom-tools .import-btn svg {
+  color: #7df9ff !important;
+  stroke: #7df9ff !important;
+}
+
+.bottom-tools .import-btn:hover {
+  background:
+    linear-gradient(180deg, #0b2137, #123354) padding-box,
+    linear-gradient(135deg, #1f5bff, #00e5ff, #ffffff, #00c2ff, #1f5bff) border-box !important;
+  border-color: transparent !important;
+} 
   </style>
   <link rel="stylesheet" href="smart-object.css">
 <!-- ATAU copy paste ke <style> dalam HTML utama -->
